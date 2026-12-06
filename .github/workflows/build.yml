@@ -3,31 +3,79 @@ name: Build nRFBox Firmware
 on:
   push:
     branches: [ "main" ]
+    paths:
+      - "nRFBox/**"
+      - ".github/workflows/build.yml"
   workflow_dispatch: {}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: arduino/setup-arduino-cli@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
       - name: Install ESP32 core
         run: |
           arduino-cli config init
           arduino-cli config set board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@2.0.14
-      - name: Install libraries
+
+      - name: Install required libraries
         run: |
           arduino-cli lib install "U8g2"
           arduino-cli lib install "RF24"
-      - name: Compile
+
+      - name: Compile sketch (export binaries)
         run: |
-          arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app --export-binaries --build-property "compiler.c.elf.extra_flags=-Wl,--allow-multiple-definition" nRFBox
-      - name: Rename merged binary
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32:PartitionScheme=huge_app \
+            --export-binaries \
+            --build-property "compiler.c.elf.extra_flags=-Wl,--allow-multiple-definition" \
+            nRFBox
+
+      - name: Debug - list all build output files
         run: |
-          find nRFBox/build -name "*.merged.bin" -exec cp {} ./merge.bin \;
-      - uses: actions/upload-artifact@v4
+          echo "=== Semua file di bawah nRFBox/build ==="
+          find nRFBox/build -type f | sort
+
+      - name: Rename merged binary to merge.bin
+        run: |
+          MERGED=$(find nRFBox/build -iname "*merged*.bin" | head -n 1)
+          if [ -z "$MERGED" ]; then
+            echo "Tidak ditemukan file *merged*.bin, mencoba membuat sendiri dengan esptool..."
+            BUILD_DIR=$(find nRFBox/build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+            echo "BUILD_DIR=$BUILD_DIR"
+            find "$BUILD_DIR" -maxdepth 1 -type f
+            pip install esptool --quiet
+            BOOTLOADER=$(find "$BUILD_DIR" -iname "*bootloader*.bin" | head -n 1)
+            PARTITIONS=$(find "$BUILD_DIR" -iname "*partitions*.bin" | head -n 1)
+            APP=$(find "$BUILD_DIR" -iname "nRFBox.ino.bin" | head -n 1)
+            echo "BOOTLOADER=$BOOTLOADER"
+            echo "PARTITIONS=$PARTITIONS"
+            echo "APP=$APP"
+            python3 -m esptool --chip esp32 merge_bin -o ./merge.bin \
+              0x1000 "$BOOTLOADER" \
+              0x8000 "$PARTITIONS" \
+              0x10000 "$APP"
+          else
+            echo "Ditemukan: $MERGED"
+            cp "$MERGED" ./merge.bin
+          fi
+          ls -la ./merge.bin
+
+      - name: Upload merge.bin as artifact
+        uses: actions/upload-artifact@v4
         with:
           name: merge-bin
           path: merge.bin
+
+      - name: Upload full build output (bootloader/partitions/app separately, for reference)
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: nRFBox/build/**/*.bin
