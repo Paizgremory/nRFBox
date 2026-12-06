@@ -23,7 +23,7 @@ jobs:
           arduino-cli lib install "RF24"
       - name: Compile
         run: |
-          arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries --build-property "compiler.c.elf.extra_flags=-Wl,--allow-multiple-definition" nRFBox
+          arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app --export-binaries --build-property "compiler.c.elf.extra_flags=-Wl,--allow-multiple-definition" nRFBox
       - name: Rename merged binary
         run: |
           find nRFBox/build -name "*.merged.bin" -exec cp {} ./merge.bin \;
